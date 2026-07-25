@@ -550,6 +550,16 @@ enum BackgroundArtRenderer {
         return 2 + f * 178
     }
 
+    /// A point at `angle` radians (Double, screen convention) and `radius`
+    /// from `center`. Names Darwin's Double cos/sin explicitly — the free
+    /// functions are ambiguous between CoreGraphics and Darwin in expressions
+    /// that mix CGFloat and Double — and keeps the big point expressions small
+    /// enough for the type-checker.
+    private static func polar(_ center: CGPoint, _ radius: CGFloat, _ angle: Double) -> CGPoint {
+        CGPoint(x: center.x + radius * CGFloat(Darwin.cos(angle)),
+                y: center.y + radius * CGFloat(Darwin.sin(angle)))
+    }
+
     /// The orienteering rose: device-forward stays up (a lubber triangle at the
     /// top), the rose rotates under it with `heading`. The destination sits on
     /// the rim as a flash-color arc at its true direction relative to the nose,
@@ -573,8 +583,8 @@ enum BackgroundArtRenderer {
             let a = Double(i) * 15 * .pi / 180 + rotation - .pi / 2
             let cardinal = i % 6 == 0
             let inner = r * (cardinal ? 0.85 : 0.92)
-            let p1 = CGPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner)
-            let p2 = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
+            let p1 = polar(c, inner, a)
+            let p2 = polar(c, r, a)
             if cardinal { major.move(to: p1); major.addLine(to: p2) }
             else { minor.move(to: p1); minor.addLine(to: p2) }
         }
@@ -586,10 +596,10 @@ enum BackgroundArtRenderer {
         let letterFont = Theme.font(size: min(w, h) * 0.05, weight: .semibold, family: family)
         for (i, letter) in ["N", "E", "S", "W"].enumerated() {
             let a = Double(i) * 90 * .pi / 180 + rotation - .pi / 2
-            let p = CGPoint(x: c.x + cos(a) * r * 0.70, y: c.y + sin(a) * r * 0.70)
             let color = i == 0 ? Theme.primary.opacity(min(1, 0.9 * contrast))
                               : Theme.secondary.opacity(min(1, 0.6 * contrast))
-            ctx.draw(Text(letter).font(letterFont).foregroundColor(color), at: p)
+            ctx.draw(Text(letter).font(letterFont).foregroundColor(color),
+                     at: polar(c, r * 0.70, a))
         }
 
         // Lubber triangle: device-forward, fixed at the top, nosing the ring.
@@ -610,7 +620,7 @@ enum BackgroundArtRenderer {
         let flash = Theme.flash.opacity(min(1, 0.9 * contrast))
         if widthDeg <= 0 {
             let dotR = max(3, min(w, h) * 0.014)
-            let p = CGPoint(x: c.x + cos(rel) * arcR, y: c.y + sin(rel) * arcR)
+            let p = polar(c, arcR, rel)
             ctx.fill(Path(ellipseIn: CGRect(x: p.x - dotR, y: p.y - dotR,
                                             width: dotR * 2, height: dotR * 2)),
                      with: .color(flash))
@@ -620,18 +630,16 @@ enum BackgroundArtRenderer {
             let steps = max(2, Int(widthDeg / 4))
             for i in 0...steps {
                 let a = rel - half + 2 * half * Double(i) / Double(steps)
-                let p = CGPoint(x: c.x + cos(a) * arcR, y: c.y + sin(a) * arcR)
+                let p = polar(c, arcR, a)
                 if i == 0 { arc.move(to: p) } else { arc.addLine(to: p) }
             }
             ctx.stroke(arc, with: .color(flash),
                        style: StrokeStyle(lineWidth: min(w, h) * 0.018, lineCap: .round))
         }
-        let textP = CGPoint(x: c.x + cos(rel) * (arcR + min(w, h) * 0.06),
-                            y: c.y + sin(rel) * (arcR + min(w, h) * 0.06))
         ctx.draw(Text(Formatting.orientDistanceString(meters: distanceMeters, metric: metric))
                     .font(Theme.font(size: min(w, h) * 0.042, weight: .semibold, family: family))
                     .foregroundColor(flash),
-                 at: textP)
+                 at: polar(c, arcR + min(w, h) * 0.06, rel))
     }
 }
 
