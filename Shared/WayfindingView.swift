@@ -27,6 +27,13 @@ struct WayfindingView<Trailing: View>: View {
     /// scaled top line (road · route · town) pinned to the top edge, with the
     /// metrics line at the bottom edge — freeing the center for the route trace.
     var edgeAligned: Bool = false
+    /// Orient view only: like edgeAligned, but the complications line rides up
+    /// under the top line and the bottom edge shows the destination instead.
+    var orient: Bool = false
+    /// Orient: the destination, verbatim as the user entered it.
+    var destination: String? = nil
+    /// Orient: tapping the destination line re-opens the prompt (app only).
+    var onDestinationTap: (() -> Void)? = nil
     /// Optional control pinned to the trailing end of the altitude/heading line
     /// (e.g. the park/resume button).
     @ViewBuilder var trailing: () -> Trailing
@@ -46,7 +53,19 @@ struct WayfindingView<Trailing: View>: View {
 
     @ViewBuilder
     private var content: some View {
-        if edgeAligned {
+        if orient {
+            // Orient: top line with the complications tucked under it, compass
+            // rose owning the center, destination pinned to the bottom edge.
+            VStack(alignment: alignment, spacing: 0) {
+                routeTopLine
+                metricsLine
+                    .padding(.top, townSize * 0.06)
+                speedSignBelow
+                Spacer(minLength: 0)
+                destinationLine
+            }
+            .frame(maxHeight: .infinity)
+        } else if edgeAligned {
             // Road (+ town) at the top edge, metrics at the bottom, route in
             // between. Fills the height it's given so the Spacer can push them apart.
             VStack(alignment: alignment, spacing: 0) {
@@ -160,6 +179,29 @@ struct WayfindingView<Trailing: View>: View {
         }
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)   // measure/render at natural width
+    }
+
+    /// Orient: the destination, in whatever coordinate system it was entered
+    /// (address / ///what3words / lat,lon), pinned to the bottom edge. Tapping
+    /// re-opens the destination prompt (app only; inert elsewhere).
+    @ViewBuilder
+    private var destinationLine: some View {
+        if let destination {
+            HStack(spacing: smallSize * 0.4) {
+                Image(systemName: "scope")
+                    .font(.system(size: smallSize * 0.8))
+                    .foregroundColor(Theme.secondary)
+                Text(destination)
+                    .font(state.font(size: smallSize * 0.9, weight: .medium))
+                    .foregroundColor(Theme.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, smallSize * 0.1)
+            .contentShape(Rectangle())
+            .onTapGesture { onDestinationTap?() }
+        }
     }
 
     /// Route view: the speed-limit sign on its own row just below the top line,
@@ -379,10 +421,12 @@ extension WayfindingView where Trailing == EmptyView {
          alignment: HorizontalAlignment = .leading,
          speedSignScale: CGFloat = 1,
          smallScale: CGFloat = 1,
-         edgeAligned: Bool = false) {
+         edgeAligned: Bool = false,
+         orient: Bool = false,
+         destination: String? = nil) {
         self.init(state: state, townSize: townSize, alignment: alignment,
                   speedSignScale: speedSignScale, smallScale: smallScale,
-                  edgeAligned: edgeAligned,
+                  edgeAligned: edgeAligned, orient: orient, destination: destination,
                   trailing: { EmptyView() })
     }
 }

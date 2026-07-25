@@ -230,11 +230,11 @@ struct PiPFrameView: View {
     var playhead: TimeInterval = 0
 
     var body: some View {
-        // Route gets a square window (the map wastes no width on a north–south
-        // drive; the system pinch resizes it); everything else keeps the wide
-        // banner. Route also uses the edge-aligned layout so the map owns the
-        // center, same as the app screen.
-        let route = BackgroundArt(rawValue: state.backgroundID) == .route
+        // Route and Orient get a square window (map/rose waste no width; the
+        // system pinch resizes it); everything else keeps the wide banner.
+        // Both use their center-clearing layouts, same as the app screen.
+        let art = BackgroundArt(rawValue: state.backgroundID)
+        let square = art == .route || art == .orient
         ZStack {
             Theme.background
             backdrop
@@ -243,12 +243,14 @@ struct PiPFrameView: View {
             WayfindingView(state: state, townSize: large ? 84 : 50,
                            alignment: .leading, speedSignScale: 2,
                            smallScale: large ? 1 : 1.25,
-                           edgeAligned: route)
+                           edgeAligned: art == .route,
+                           orient: art == .orient,
+                           destination: art == .orient ? state.orientLabel : nil)
                 .padding(.horizontal, large ? 30 : 22)
-                .padding(.vertical, route ? (large ? 24 : 16) : (large ? 18 : 14))
+                .padding(.vertical, square ? (large ? 24 : 16) : (large ? 18 : 14))
         }
-        .frame(width: route ? (large ? 480 : 320) : 480,
-               height: route ? (large ? 480 : 320) : (large ? 240 : 160))
+        .frame(width: square ? (large ? 480 : 320) : 480,
+               height: square ? (large ? 480 : 320) : (large ? 240 : 160))
     }
 
     /// The aesthetic backdrop, static per frame (frames regenerate ~1/s while
@@ -258,7 +260,7 @@ struct PiPFrameView: View {
     private var backdrop: some View {
         let art = BackgroundArt(rawValue: state.backgroundID)
         if art == .streets || art == .topo || art == .procedural
-            || art == .slope || art == .route
+            || art == .slope || art == .route || art == .orient
             || (art == .neon && !state.lightMode) {
             Canvas { ctx, size in
                 switch art {
@@ -296,6 +298,15 @@ struct PiPFrameView: View {
                     BackgroundArtRenderer.drawRoute(
                         &ctx, size: size, samples: samples, playhead: playhead,
                         zoom: 1, contrast: state.backgroundContrast)
+                case .orient:
+                    // Steps at the frame cadence (~1/s) rather than animating.
+                    BackgroundArtRenderer.drawOrient(
+                        &ctx, size: size,
+                        heading: state.headingDegrees,
+                        bearing: state.orientBearing,
+                        distanceMeters: state.orientDistanceMeters,
+                        metric: state.unitIsMetric, family: state.appFont,
+                        contrast: state.backgroundContrast)
                 default:
                     break
                 }

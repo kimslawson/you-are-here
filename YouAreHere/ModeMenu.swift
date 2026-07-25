@@ -178,6 +178,7 @@ final class ModeSwatchCache {
         case .slope:      return track.samples.count >= 2
         case .route:
             return track.samples.filter { $0.latitude != nil && $0.longitude != nil }.count >= 2
+        case .orient:     return true   // self-contained (demo pose)
         }
     }
 }
@@ -234,6 +235,12 @@ private struct SwatchCanvas: View {
                         &ctx, size: size,
                         samples: samples, playhead: playhead,
                         zoom: 1, contrast: contrast)
+                case .orient:
+                    // Representative pose (the live rose depends on heading).
+                    BackgroundArtRenderer.drawOrient(
+                        &ctx, size: size, heading: 322, bearing: 15,
+                        distanceMeters: 3_200, metric: metric,
+                        family: family, contrast: contrast)
                 case .off:
                     break
                 }

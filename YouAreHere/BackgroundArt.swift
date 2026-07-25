@@ -26,6 +26,7 @@ struct BackgroundArtView: View {
         case .neon:       NeonBackground()
         case .slope:      SlopeBackground(track: track, selected: slopeSelected)
         case .route:      RouteBackground(track: track, selected: slopeSelected, zoom: routeZoom)
+        case .orient:     OrientBackground()
         }
     }
 }
@@ -430,6 +431,49 @@ struct RouteBackground: View {
                     playhead: selected ?? track.activeDuration,
                     zoom: zoom,
                     contrast: contrast)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Orient (compass rose wayfinding to a point)
+
+/// The app's compass rose, animating at display rate: each frame eases the
+/// displayed heading toward the engine's fast heading stream (published per
+/// CoreLocation callback), so the rose sweeps smoothly between compass
+/// updates instead of stepping. Bearing/distance come from the 1 Hz state —
+/// they drift slowly, so the arc stays honest riding on the smooth heading.
+struct OrientBackground: View {
+    @EnvironmentObject private var engine: LocationEngine
+    @AppStorage(SettingsKey.backgroundContrast) private var contrast = 1.0
+    @State private var displayedHeading: Double?
+    @State private var lastFrame: Date?
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            Canvas { ctx, size in
+                let _ = timeline.date   // ties redraws to the frame clock
+                BackgroundArtRenderer.drawOrient(
+                    &ctx, size: size,
+                    heading: displayedHeading,
+                    bearing: engine.state.orientBearing,
+                    distanceMeters: engine.state.orientDistanceMeters,
+                    metric: engine.state.unitIsMetric,
+                    family: engine.state.appFont,
+                    contrast: contrast)
+            }
+            .onChange(of: timeline.date) { now in
+                let dt = lastFrame.map { min(now.timeIntervalSince($0), 0.1) } ?? 0
+                lastFrame = now
+                guard let target = engine.liveHeadingContinuous else { return }
+                if let current = displayedHeading {
+                    // Ease over ~an eighth of a second: responsive, not jittery.
+                    displayedHeading = current + (target - current) * min(1, dt * 8)
+                } else {
+                    displayedHeading = target
+                }
             }
         }
         .ignoresSafeArea()

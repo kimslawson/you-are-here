@@ -21,6 +21,12 @@ enum SettingsKey {
     static let flashColorHex = "flashColorHex"
     /// The font in use before the Easter egg switched to Comic, for the way back.
     static let preComicFont = "preComicFont"
+    // Orient mode: the destination as entered + resolved coordinates, and the
+    // user's what3words API key (needed only for ///word.word.word input).
+    static let orientLabel = "orientLabel"
+    static let orientLat = "orientLat"
+    static let orientLon = "orientLon"
+    static let w3wApiKey = "w3wApiKey"
 }
 
 extension AppFont {

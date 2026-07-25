@@ -74,6 +74,14 @@ struct ShareSnapshotView: View {
                     BackgroundArtRenderer.drawRoute(
                         &ctx, size: sz, samples: samples, playhead: playhead,
                         zoom: zoom, contrast: state.backgroundContrast)
+                case .orient:
+                    BackgroundArtRenderer.drawOrient(
+                        &ctx, size: sz,
+                        heading: state.headingDegrees,
+                        bearing: state.orientBearing,
+                        distanceMeters: state.orientDistanceMeters,
+                        metric: state.unitIsMetric, family: state.appFont,
+                        contrast: state.backgroundContrast)
                 default:
                     break
                 }
@@ -83,9 +91,11 @@ struct ShareSnapshotView: View {
                            alignment: .leading,
                            speedSignScale: isPortrait ? 2 : 1,
                            displayDate: displayDate,
-                           edgeAligned: art == .route) { EmptyView() }
+                           edgeAligned: art == .route,
+                           orient: art == .orient,
+                           destination: art == .orient ? state.orientLabel : nil) { EmptyView() }
                 .padding(.horizontal, 28)
-                .padding(.vertical, art == .route ? 12 : 0)
+                .padding(.vertical, (art == .route || art == .orient) ? 12 : 0)
                 .frame(width: size.width, height: size.height, alignment: .leading)
         }
         .frame(width: size.width, height: size.height)

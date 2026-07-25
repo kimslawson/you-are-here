@@ -51,6 +51,14 @@ struct LocationActivityAttributes: ActivityAttributes {
         var temperatureC: Double?
         /// Trip odometer since launch, meters (canonical); formatted per unit.
         var tripDistanceMeters: Double?
+
+        // MARK: Orient (wayfinding to a point)
+        /// True bearing to the destination, degrees; nil when none is set.
+        var orientBearing: Double?
+        /// Great-circle distance to the destination, meters.
+        var orientDistanceMeters: Double?
+        /// The destination as the user entered it (address / ///w3w / lat,lon).
+        var orientLabel: String?
         /// Chosen UI typeface (`AppFont` raw value); carried for the same reason.
         var fontID: String
         /// Light mode (inverted palette); carried for the same reason.
@@ -105,6 +113,9 @@ struct LocationActivityAttributes: ActivityAttributes {
                 complications: Complication.defaultRaw,
                 temperatureC: 7,
                 tripDistanceMeters: 68_400,
+                orientBearing: nil,
+                orientDistanceMeters: nil,
+                orientLabel: nil,
                 fontID: AppFont.helvetica.rawValue,
                 lightMode: false,
                 flashHex: nil,

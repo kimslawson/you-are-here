@@ -22,6 +22,7 @@ final class LocationEngine: NSObject, ObservableObject {
         unitIsMetric: false, unitIsCelsius: false, clock24: false,
         complications: Complication.defaultRaw, temperatureC: nil,
         tripDistanceMeters: nil,
+        orientBearing: nil, orientDistanceMeters: nil, orientLabel: nil,
         fontID: AppFont.helvetica.rawValue,
         lightMode: false, flashHex: nil,
         backgroundID: BackgroundArt.off.rawValue,
@@ -43,6 +44,11 @@ final class LocationEngine: NSObject, ObservableObject {
     /// Slope background and its scrub-to-retrace gesture. Not `@Published`: views
     /// read it during their own redraws, so there's no growing array to re-diff.
     let track = TrackLog()
+
+    /// Continuous (unwrapped) heading published per CoreLocation callback — a
+    /// faster stream than `state` (which ticks ~1/s) so Orient's rose can
+    /// animate at display rate, easing toward this target.
+    @Published private(set) var liveHeadingContinuous: Double?
 
     // MARK: Collaborators
     private let manager = CLLocationManager()
@@ -89,6 +95,12 @@ final class LocationEngine: NSObject, ObservableObject {
     // MARK: Trip odometer (session-scoped, like the trail)
     private var tripDistanceMeters: Double = 0
     private var lastTripLocation: CLLocation?
+
+    // MARK: Orient (wayfinding to a point)
+    private var destination = OrientDestination.load()
+    /// Haptic latches: one nudge per track acquisition, one thump per arrival.
+    private var orientOnTrack = false
+    private var orientArrived = false
 
     // MARK: Tick throttle
     private var tickTimer: Timer?
@@ -226,6 +238,45 @@ final class LocationEngine: NSObject, ObservableObject {
     /// background — so recent drives survive for the Routes list.
     func saveTrack() {
         RouteStore.shared.save(track)
+    }
+
+    // MARK: Orient
+
+    /// Re-read the stored destination (after the prompt saves a new one) and
+    /// surface its label immediately; bearing/distance follow on the next tick.
+    func reloadDestination() {
+        destination = OrientDestination.load()
+        orientOnTrack = false
+        orientArrived = false
+        pushFrozenState()
+    }
+
+    /// Guidance haptics, evaluated per tick while Orient is the active mode:
+    /// a medium nudge as the nose swings onto the bearing (±12°, re-armed past
+    /// ±25° so it doesn't chatter on the boundary), and one heavy thump on
+    /// arrival (inside ~15 m, re-armed after leaving ~50 m).
+    private func orientHaptics(bearing: Double, heading: Double?, distance: Double) {
+        if distance < 15 {
+            if !orientArrived {
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                orientArrived = true
+            }
+        } else if distance > 50 {
+            orientArrived = false
+        }
+
+        guard let heading else { return }
+        var diff = (bearing - heading).truncatingRemainder(dividingBy: 360)
+        if diff > 180 { diff -= 360 }
+        if diff < -180 { diff += 360 }
+        if abs(diff) < 12 {
+            if !orientOnTrack {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                orientOnTrack = true
+            }
+        } else if abs(diff) > 25 {
+            orientOnTrack = false
+        }
     }
 
     // MARK: Park / resume
@@ -401,6 +452,19 @@ final class LocationEngine: NSObject, ObservableObject {
         let complications = Complication.decode(appearance.complications)
         if complications.contains(.temperature) { maybeFetchTemperature(loc) }
 
+        // Orient: bearing + distance to the destination, when one is set.
+        var orientBearing: Double?
+        var orientDistance: Double?
+        if let dest = destination {
+            let target = CLLocation(latitude: dest.latitude, longitude: dest.longitude)
+            orientDistance = loc.distance(from: target)
+            orientBearing = OrientDestination.bearing(from: loc.coordinate, to: dest.coordinate)
+            if appearance.backgroundID == BackgroundArt.orient.rawValue,
+               let b = orientBearing, let d = orientDistance {
+                orientHaptics(bearing: b, heading: latestHeading, distance: d)
+            }
+        }
+
         let metric = appearance.unitIsMetric
         let town = lastPlace?.town ?? ""
         let road = lastPlace?.road ?? ""
@@ -450,6 +514,9 @@ final class LocationEngine: NSObject, ObservableObject {
             clock24: appearance.clock24, complications: appearance.complications,
             temperatureC: temperatureC,
             tripDistanceMeters: tripDistanceMeters,
+            orientBearing: orientBearing,
+            orientDistanceMeters: orientDistance,
+            orientLabel: destination?.label,
             fontID: appearance.fontID,
             lightMode: appearance.light, flashHex: appearance.flashHex,
             backgroundID: appearance.backgroundID,
@@ -514,6 +581,7 @@ final class LocationEngine: NSObject, ObservableObject {
         s.complications = appearance.complications
         s.temperatureC = temperatureC
         s.tripDistanceMeters = lastTripLocation == nil ? s.tripDistanceMeters : tripDistanceMeters
+        s.orientLabel = destination?.label   // bearing/distance refresh on the next tick
         s.townChanged = false
         s.roadChanged = false
         s.headingChanged = false
@@ -754,7 +822,19 @@ extension LocationEngine: CLLocationManagerDelegate {
         // Prefer true north; fall back to magnetic if true is unavailable (-1).
         let value = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         guard value >= 0 else { return }
-        Task { @MainActor in self.latestHeading = value }
+        Task { @MainActor in
+            self.latestHeading = value
+            // Unwrap for the fast stream (shortest signed step), so Orient's
+            // rose eases across north the short way.
+            if let current = self.liveHeadingContinuous {
+                var delta = (value - current).truncatingRemainder(dividingBy: 360)
+                if delta > 180 { delta -= 360 }
+                if delta < -180 { delta += 360 }
+                self.liveHeadingContinuous = current + delta
+            } else {
+                self.liveHeadingContinuous = value
+            }
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

@@ -28,6 +28,12 @@ enum BackgroundArt: String, CaseIterable, Identifiable {
     /// swipe the dot back along the path (retracing the readout) and pinch to
     /// zoom; the floating window shows it live, un-scrubbed, fit-to-view.
     case route
+    /// Point-to-point wayfinding: a compass rose with the destination marked
+    /// around its rim (arc width ∝ distance, narrowing to a point on arrival).
+    /// Self-contained per frame — bearing/distance ride in ContentState — so it
+    /// renders on every surface: ~60 fps in the app, per-frame in PiP, per
+    /// content update (~1 s) in the Live Activity.
+    case orient
 
     var id: String { rawValue }
 
@@ -41,6 +47,7 @@ enum BackgroundArt: String, CaseIterable, Identifiable {
         case .neon:       return "Neon"
         case .slope:      return "Slope"
         case .route:      return "Route"
+        case .orient:     return "Orient"
         }
     }
 }
@@ -530,6 +537,101 @@ enum BackgroundArtRenderer {
         let fitScale = min((size.width * 0.86) / bboxW, (size.height * 0.86) / bboxH,
                            minSide / 40)
         return fitScale * max(routeMinZoom, zoom)
+    }
+
+    // MARK: Orient
+
+    /// Angular width (degrees) of the destination arc: far reads wide, closing
+    /// narrows it, arriving collapses it to a point. Log scale 10 m → 100 km
+    /// mapped onto 2° → 180° (never more than a semicircle).
+    static func orientArcDegrees(distanceMeters: Double) -> Double {
+        guard distanceMeters > 12 else { return 0 }   // on top of it: a point
+        let f = min(1, max(0, log10(distanceMeters / 10) / 4))
+        return 2 + f * 178
+    }
+
+    /// The orienteering rose: device-forward stays up (a lubber triangle at the
+    /// top), the rose rotates under it with `heading`. The destination sits on
+    /// the rim as a flash-color arc at its true direction relative to the nose,
+    /// arc width ∝ distance (see orientArcDegrees), with the distance lettered
+    /// just outside. The arc is built as a polyline so its sweep direction is
+    /// unambiguous. Pure per-frame drawing — smoothness is the caller's job.
+    static func drawOrient(_ ctx: inout GraphicsContext, size: CGSize,
+                           heading: Double?, bearing: Double?,
+                           distanceMeters: Double?, metric: Bool,
+                           family: AppFont, contrast: Double) {
+        let w = size.width, h = size.height
+        let c = CGPoint(x: w / 2, y: h / 2)
+        let r = min(w, h) * 0.30
+        let rotation = -(heading ?? 0) * .pi / 180
+
+        // Rose ring + ticks every 15°, cardinals emphasized.
+        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                   with: .color(Theme.secondary.opacity(min(1, 0.30 * contrast))), lineWidth: 1)
+        var minor = Path(), major = Path()
+        for i in 0..<24 {
+            let a = Double(i) * 15 * .pi / 180 + rotation - .pi / 2
+            let cardinal = i % 6 == 0
+            let inner = r * (cardinal ? 0.85 : 0.92)
+            let p1 = CGPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner)
+            let p2 = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
+            if cardinal { major.move(to: p1); major.addLine(to: p2) }
+            else { minor.move(to: p1); minor.addLine(to: p2) }
+        }
+        ctx.stroke(minor, with: .color(Theme.secondary.opacity(min(1, 0.35 * contrast))), lineWidth: 1)
+        ctx.stroke(major, with: .color(Theme.secondary.opacity(min(1, 0.60 * contrast))), lineWidth: 2)
+
+        // Cardinal letters ride the rose (upright glyphs at rotated positions);
+        // north pops brighter so orientation reads at a glance.
+        let letterFont = Theme.font(size: min(w, h) * 0.05, weight: .semibold, family: family)
+        for (i, letter) in ["N", "E", "S", "W"].enumerated() {
+            let a = Double(i) * 90 * .pi / 180 + rotation - .pi / 2
+            let p = CGPoint(x: c.x + cos(a) * r * 0.70, y: c.y + sin(a) * r * 0.70)
+            let color = i == 0 ? Theme.primary.opacity(min(1, 0.9 * contrast))
+                              : Theme.secondary.opacity(min(1, 0.6 * contrast))
+            ctx.draw(Text(letter).font(letterFont).foregroundColor(color), at: p)
+        }
+
+        // Lubber triangle: device-forward, fixed at the top, nosing the ring.
+        var lubber = Path()
+        let ls = min(w, h) * 0.018
+        lubber.move(to: CGPoint(x: c.x, y: c.y - r + ls * 1.6))
+        lubber.addLine(to: CGPoint(x: c.x - ls, y: c.y - r - ls))
+        lubber.addLine(to: CGPoint(x: c.x + ls, y: c.y - r - ls))
+        lubber.closeSubpath()
+        ctx.fill(lubber, with: .color(Theme.secondary.opacity(min(1, 0.85 * contrast))))
+
+        // Destination: arc (or point) on the rim at its direction relative to
+        // the nose, plus the distance lettered outside it.
+        guard let bearing, let distanceMeters else { return }
+        let rel = (bearing - (heading ?? 0)) * .pi / 180 - .pi / 2
+        let arcR = r + min(w, h) * 0.035
+        let widthDeg = orientArcDegrees(distanceMeters: distanceMeters)
+        let flash = Theme.flash.opacity(min(1, 0.9 * contrast))
+        if widthDeg <= 0 {
+            let dotR = max(3, min(w, h) * 0.014)
+            let p = CGPoint(x: c.x + cos(rel) * arcR, y: c.y + sin(rel) * arcR)
+            ctx.fill(Path(ellipseIn: CGRect(x: p.x - dotR, y: p.y - dotR,
+                                            width: dotR * 2, height: dotR * 2)),
+                     with: .color(flash))
+        } else {
+            let half = widthDeg / 2 * .pi / 180
+            var arc = Path()
+            let steps = max(2, Int(widthDeg / 4))
+            for i in 0...steps {
+                let a = rel - half + 2 * half * Double(i) / Double(steps)
+                let p = CGPoint(x: c.x + cos(a) * arcR, y: c.y + sin(a) * arcR)
+                if i == 0 { arc.move(to: p) } else { arc.addLine(to: p) }
+            }
+            ctx.stroke(arc, with: .color(flash),
+                       style: StrokeStyle(lineWidth: min(w, h) * 0.018, lineCap: .round))
+        }
+        let textP = CGPoint(x: c.x + cos(rel) * (arcR + min(w, h) * 0.06),
+                            y: c.y + sin(rel) * (arcR + min(w, h) * 0.06))
+        ctx.draw(Text(Formatting.orientDistanceString(meters: distanceMeters, metric: metric))
+                    .font(Theme.font(size: min(w, h) * 0.042, weight: .semibold, family: family))
+                    .foregroundColor(flash),
+                 at: textP)
     }
 }
 

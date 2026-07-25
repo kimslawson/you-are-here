@@ -50,6 +50,8 @@ struct ContentView: View {
     // A saved route picked while a live drive is recording: held here until the
     // user confirms the switch (see the alert below).
     @State private var pendingPlayback: SavedRoute?
+    // Orient's destination prompt.
+    @State private var showDestinationPrompt = false
 
     /// The trail everything trail-driven reads: the playback route if one is
     /// loaded, else the live recording.
@@ -58,9 +60,10 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geo in
             let isPortrait = geo.size.height >= geo.size.width
-            // Route clears the center for the map: the top line hugs the top edge
-            // (with the gear inline on it) and metrics the bottom.
+            // Route/Orient clear the center (map / compass rose); the readout
+            // lines hug the edges.
             let routeLayout = BackgroundArt(rawValue: backgroundArt) == .route
+            let orientLayout = BackgroundArt(rawValue: backgroundArt) == .orient
             ZStack {
                 Theme.background.ignoresSafeArea()
 
@@ -96,7 +99,11 @@ struct ContentView: View {
                                    // Portrait is cramped; double the speed sign.
                                    speedSignScale: isPortrait ? 2 : 1,
                                    displayDate: scrub.displayDate,
-                                   edgeAligned: routeLayout) {
+                                   edgeAligned: routeLayout,
+                                   orient: orientLayout,
+                                   destination: orientLayout
+                                       ? (engine.state.orientLabel ?? "Set destination…") : nil,
+                                   onDestinationTap: { showDestinationPrompt = true }) {
                         HStack(spacing: townSize(for: geo.size) * 0.16) {
                             // Scrubbed into the past, it's easy to stop just shy
                             // of "now" and think the graph is stuck — surface a
@@ -125,7 +132,7 @@ struct ContentView: View {
                         }
                     }
                     .padding(.horizontal, 28)
-                    .padding(.vertical, routeLayout ? 12 : 0)
+                    .padding(.vertical, (routeLayout || orientLayout) ? 12 : 0)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
                     .animation(.easeOut(duration: 0.25), value: engine.state)
                 }
@@ -248,6 +255,11 @@ struct ContentView: View {
             routeZoomBase = 1
             showZoomScale = false
             zoomScaleHideTask?.cancel()
+            // Entering Orient with no destination: prompt for one right away.
+            if BackgroundArt(rawValue: backgroundArt) == .orient,
+               OrientDestination.load() == nil {
+                showDestinationPrompt = true
+            }
         }
         .onChange(of: pipLargeWindow) { _ in
             // Next frame carries the new canvas; the window animates to match.
@@ -315,6 +327,10 @@ struct ContentView: View {
         }
         .sheet(item: $shareItem) { item in
             ActivityView(items: item.items)
+        }
+        .sheet(isPresented: $showDestinationPrompt) {
+            OrientDestinationSheet { engine.reloadDestination() }
+                .preferredColorScheme(engine.state.lightMode ? .light : .dark)
         }
     }
 

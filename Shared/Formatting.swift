@@ -90,6 +90,21 @@ enum Formatting {
         return "\(Int(value.rounded())) \(unit)"
     }
 
+    /// Distance to an Orient destination: close range in small units ("320 ft"
+    /// / "850 m"), longer in mi/km with one decimal under 100. Em dash unknown.
+    static func orientDistanceString(meters: Double?, metric: Bool) -> String {
+        guard let meters else { return "—" }
+        if metric {
+            if meters < 1000 { return "\(Int(meters.rounded())) m" }
+            let km = meters / 1000
+            return km < 99.95 ? String(format: "%.1f km", km) : "\(Int(km.rounded())) km"
+        }
+        let feet = meters * 3.28084
+        if feet < 1000 { return "\(Int(feet.rounded())) ft" }
+        let miles = meters / 1609.344
+        return miles < 99.95 ? String(format: "%.1f mi", miles) : "\(Int(miles.rounded())) mi"
+    }
+
     /// Whole-degree temperature in the display unit, e.g. "54°F" / "12°C". Em
     /// dash unknown. (`metric` here means Celsius — the temperature-unit flag.)
     static func temperatureString(celsius: Double?, metric: Bool) -> String {

@@ -12,11 +12,16 @@ struct YouAreHereLiveActivity: Widget {
             // Adopt the appearance the app put in the state (this runs in the
             // widget process, which can't read the app's UserDefaults).
             let _ = Theme.apply(from: context.state)
-            // Lock Screen / banner presentation.
+            // Lock Screen / banner presentation. Orient uses its center-clearing
+            // layout so the rose gets the banner's middle (the banner is as
+            // close to square as ActivityKit allows).
+            let orient = BackgroundArt(rawValue: context.state.backgroundID) == .orient
             ZStack {
                 activityBackdrop(context.state)
                 WayfindingView(state: context.state, townSize: 40, alignment: .leading,
-                               speedSignScale: 2) {
+                               speedSignScale: 2,
+                               orient: orient,
+                               destination: orient ? context.state.orientLabel : nil) {
                     pauseControl(isPaused: context.state.isPaused, size: 22)
                 }
                 .padding(.horizontal, 18)
@@ -129,7 +134,7 @@ struct YouAreHereLiveActivity: Widget {
     @ViewBuilder
     private func activityBackdrop(_ s: LocationActivityAttributes.ContentState) -> some View {
         let art = BackgroundArt(rawValue: s.backgroundID)
-        if art == .procedural || (art == .neon && !s.lightMode) {
+        if art == .procedural || art == .orient || (art == .neon && !s.lightMode) {
             Canvas { ctx, size in
                 switch art {
                 case .procedural:
@@ -140,6 +145,15 @@ struct YouAreHereLiveActivity: Widget {
                     BackgroundArtRenderer.drawNeon(
                         &ctx, size: size,
                         phase: BackgroundArtRenderer.neonAutoPhase(at: Date()),
+                        contrast: s.backgroundContrast)
+                case .orient:
+                    // Steps once per content update (~1 s while driving).
+                    BackgroundArtRenderer.drawOrient(
+                        &ctx, size: size,
+                        heading: s.headingDegrees,
+                        bearing: s.orientBearing,
+                        distanceMeters: s.orientDistanceMeters,
+                        metric: s.unitIsMetric, family: s.appFont,
                         contrast: s.backgroundContrast)
                 default:
                     break

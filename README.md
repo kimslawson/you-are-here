@@ -131,6 +131,21 @@ When the **town, road, or compass direction changes**, that field briefly
     keeps the full width), and the top and bottom lines hug the view edges to clear
     the center for the map. Same App + PiP scope as Slope. Both Slope and Route
     draw in the flash color.
+  - **Orient** — point-to-point wayfinding. Selecting it prompts for a
+    destination — street address (Apple geocoder), ///what3words (their API;
+    needs the user's free key, entered in the prompt), or "lat, lon" (parsed
+    on-device) — persisted across launches; the bottom line shows it verbatim
+    as entered (tap to change). Center: a compass rose, device-forward up
+    (lubber triangle), rose rotating with true heading — display-rate smooth
+    in the app (easing toward the engine's per-callback heading stream),
+    per-frame in PiP (square window), ~1 s in the Live Activity (bearing/
+    distance/label ride in ContentState). The destination sits on the rim as
+    a flash-color arc at its true direction: arc width ∝ distance (log scale,
+    wide when far, narrowing as you close, a point on arrival), the distance
+    lettered just outside in the display unit ("320 ft" / "1.2 km"). The
+    complications line rides up under the top line in this mode. Haptics: a
+    medium nudge when the nose swings onto the bearing (±12°, hysteresis), a
+    heavy thump on arrival (~15 m).
 - **Share & saved routes.** Drives are saved automatically (Documents/Routes,
   one JSON file per session, written at natural boundaries — park, stop, app
   background; `RouteStore`). The **share** control offers the current view as
