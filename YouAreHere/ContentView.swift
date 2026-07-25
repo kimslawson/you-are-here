@@ -183,12 +183,16 @@ struct ContentView: View {
                             .padding(.bottom, 10)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
-                        HStack(alignment: .top, spacing: 22) {
+                        HStack(alignment: .top, spacing: 14) {
                             bezelControl("Mode", icon: "paintpalette") {
                                 withAnimation(.easeOut(duration: 0.2)) { showModeMenu.toggle() }
                                 // Browsing shouldn't get yanked away mid-choice;
                                 // selection / outside tap re-arms the fade.
                                 if showModeMenu { chromeHideTask?.cancel() } else { revealChrome() }
+                            }
+                            bezelControl("Orient", icon: "scope") {
+                                showModeMenu = false
+                                showDestinationPrompt = true
                             }
                             bezelControl("Settings", icon: "gearshape") { showModeMenu = false; showSettings = true }
                             bezelControl("Share", icon: "square.and.arrow.up") { showModeMenu = false; showShareOptions = true }
@@ -201,7 +205,7 @@ struct ContentView: View {
                                 showRoutes = true
                             }
                         }
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 18)
                         .padding(.vertical, 12)
                         .background(.ultraThinMaterial,
                                     in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -329,8 +333,16 @@ struct ContentView: View {
             ActivityView(items: item.items)
         }
         .sheet(isPresented: $showDestinationPrompt) {
-            OrientDestinationSheet { engine.reloadDestination() }
-                .preferredColorScheme(engine.state.lightMode ? .light : .dark)
+            OrientDestinationSheet {
+                engine.reloadDestination()
+                // Setting a destination from another view means "orient me
+                // there" — hop into Orient. (No-op when already there.)
+                if BackgroundArt(rawValue: backgroundArt) != .orient {
+                    backgroundArt = BackgroundArt.orient.rawValue
+                    engine.reloadAppearance()
+                }
+            }
+            .preferredColorScheme(engine.state.lightMode ? .light : .dark)
         }
     }
 
@@ -390,7 +402,7 @@ struct ContentView: View {
                     .font(.system(size: 11, weight: .medium))
             }
             .foregroundColor(Theme.primary.opacity(0.85))
-            .frame(minWidth: 54)
+            .frame(minWidth: 48)
         }
         .buttonStyle(.plain)
     }
