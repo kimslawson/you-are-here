@@ -46,14 +46,18 @@ struct OrientDestination {
 /// else → street address via Apple's geocoder.
 enum OrientResolver {
     enum Failure: LocalizedError {
-        case emptyInput, w3wKeyMissing, w3wFailed, geocodeFailed
+        case emptyInput, w3wKeyMissing, w3wUnreachable, geocodeFailed
+        /// what3words' own diagnosis (InvalidKey / QuotaExceeded / BadWords…),
+        /// surfaced verbatim so key problems don't masquerade as bad words.
+        case w3w(String)
 
         var errorDescription: String? {
             switch self {
-            case .emptyInput:    return "Enter a destination."
-            case .w3wKeyMissing: return "what3words input needs an API key (free at developer.what3words.com) — paste it below."
-            case .w3wFailed:     return "what3words couldn't resolve that address."
-            case .geocodeFailed: return "Couldn't find that address."
+            case .emptyInput:     return "Enter a destination."
+            case .w3wKeyMissing:  return "what3words input needs an API key (free at developer.what3words.com) — paste it below."
+            case .w3wUnreachable: return "Couldn't reach what3words — check the connection."
+            case .w3w(let message): return "what3words: \(message)"
+            case .geocodeFailed:  return "Couldn't find that address."
             }
         }
     }
@@ -65,7 +69,7 @@ enum OrientResolver {
             return OrientDestination(label: input, latitude: lat, longitude: lon)
         }
         if let words = parseW3W(input) {
-            let key = w3wKey.trimmingCharacters(in: .whitespaces)
+            let key = w3wKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !key.isEmpty else { throw Failure.w3wKeyMissing }
             return try await resolveW3W(words, key: key, label: input)
         }
@@ -93,22 +97,35 @@ enum OrientResolver {
         var comp = URLComponents(string: "https://api.what3words.com/v3/convert-to-coordinates")!
         comp.queryItems = [URLQueryItem(name: "words", value: words),
                            URLQueryItem(name: "key", value: key)]
-        guard let url = comp.url else { throw Failure.w3wFailed }
+        guard let url = comp.url else { throw Failure.w3w("bad request URL") }
         var req = URLRequest(url: url)
         req.timeoutInterval = 12
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let decoded = try? JSONDecoder().decode(W3WResponse.self, from: data) else {
-            throw Failure.w3wFailed
+        guard let (data, response) = try? await URLSession.shared.data(for: req) else {
+            throw Failure.w3wUnreachable
         }
-        return OrientDestination(label: label,
-                                 latitude: decoded.coordinates.lat,
-                                 longitude: decoded.coordinates.lng)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 200,
+           let decoded = try? JSONDecoder().decode(W3WResponse.self, from: data) {
+            return OrientDestination(label: label,
+                                     latitude: decoded.coordinates.lat,
+                                     longitude: decoded.coordinates.lng)
+        }
+        // Pass what3words' own diagnosis through (InvalidKey, QuotaExceeded,
+        // BadWords, …) so the user can tell a key problem from bad words.
+        if let apiError = try? JSONDecoder().decode(W3WErrorResponse.self, from: data) {
+            throw Failure.w3w("\(apiError.error.code) — \(apiError.error.message)")
+        }
+        throw Failure.w3w("unexpected response (HTTP \(status))")
     }
 
     private struct W3WResponse: Decodable {
         struct Coordinates: Decodable { let lat: Double; let lng: Double }
         let coordinates: Coordinates
+    }
+
+    private struct W3WErrorResponse: Decodable {
+        struct E: Decodable { let code: String; let message: String }
+        let error: E
     }
 
     private static func resolveAddress(_ input: String) async throws -> OrientDestination {
