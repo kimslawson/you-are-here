@@ -53,7 +53,7 @@ enum BackgroundArt: String, CaseIterable, Identifiable {
 }
 
 /// One road polyline, in meters east/north of the fetch center.
-struct RoadStroke {
+struct RoadStroke: Codable {
     let points: [CGPoint]
     let major: Bool   // motorway/trunk/primary get a brighter stroke
 }

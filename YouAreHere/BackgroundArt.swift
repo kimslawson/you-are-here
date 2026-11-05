@@ -36,6 +36,10 @@ struct BackgroundArtView: View {
 /// Fetches nearby road geometry from Overpass, sparsely: once on the first
 /// fix, then only after moving ~300m, never more often than every 2 minutes.
 /// Shared singleton so the PiP frame renderer can draw the same map.
+///
+/// The last good map is saved to disk and shown at launch, so an Overpass
+/// outage (the main server is often at capacity) leaves the old streets up
+/// instead of a blank backdrop.
 @MainActor
 final class StreetMapModel: ObservableObject {
     static let shared = StreetMapModel()
@@ -43,32 +47,78 @@ final class StreetMapModel: ObservableObject {
     @Published private(set) var roads: [RoadStroke] = []
 
     private var center: CLLocationCoordinate2D?
+    /// True once a fetch has succeeded this session (vs. a map from disk).
+    private var fetchedLive = false
     private var lastFetch = Date.distantPast
     private var inFlight = false
-    private let endpoint = URL(string: "https://overpass-api.de/api/interpreter")!
+    /// Tried in order until one answers. The main FOSSGIS server, then
+    /// private.coffee — same Overpass version, global, no key or rate limit.
+    private let endpoints = [
+        URL(string: "https://overpass-api.de/api/interpreter")!,
+        URL(string: "https://overpass.private.coffee/api/interpreter")!,
+    ]
+
+    private init() {
+        guard let saved = SavedMap.load() else { return }
+        center = CLLocationCoordinate2D(latitude: saved.lat, longitude: saved.lon)
+        roads = saved.roads
+    }
 
     func update(for coordinate: CLLocationCoordinate2D) {
-        guard !inFlight else { return }
-        let movedEnough = center.map {
+        let distance = center.map {
             CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                .distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) > 300
-        } ?? true
+                .distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude))
+        }
+        // A saved map from somewhere else entirely would draw the wrong streets
+        // under you — drop it rather than show it.
+        if !fetchedLive, let distance, distance > 600 { roads = [] }
+
+        guard !inFlight else { return }
+        let movedEnough = distance.map { $0 > 300 } ?? true
         // Sparse by design (fair use): 2 min between refreshes once we have a
-        // map; a gentler 20s retry while we're still waiting for the first one.
-        guard movedEnough,
-              Date().timeIntervalSince(lastFetch) > (center == nil ? 20 : 120) else { return }
+        // live map; a gentler 20s retry while we're still waiting for one.
+        guard movedEnough || !fetchedLive,
+              Date().timeIntervalSince(lastFetch) > (fetchedLive ? 120 : 20) else { return }
 
         inFlight = true
         lastFetch = Date()
         Task { [weak self] in
             guard let self else { return }
             defer { Task { @MainActor in self.inFlight = false } }
-            let roads = await Self.fetch(around: coordinate, endpoint: self.endpoint)
-            guard let roads else { return }   // network blip: keep what we had
+            var roads: [RoadStroke]?
+            for endpoint in self.endpoints {
+                roads = await Self.fetch(around: coordinate, endpoint: endpoint)
+                if roads != nil { break }
+            }
+            guard let roads else { return }   // all down: keep what we had
             await MainActor.run {
                 self.center = coordinate
                 self.roads = roads
+                self.fetchedLive = true
             }
+            SavedMap(lat: coordinate.latitude, lon: coordinate.longitude, roads: roads).save()
+        }
+    }
+
+    /// The last fetched map, kept in Caches (iOS may purge it; that's fine).
+    private struct SavedMap: Codable {
+        let lat: Double
+        let lon: Double
+        let roads: [RoadStroke]
+
+        private static var url: URL {
+            FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("StreetMap.json")
+        }
+
+        static func load() -> SavedMap? {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(SavedMap.self, from: data)
+        }
+
+        func save() {
+            guard let data = try? JSONEncoder().encode(self) else { return }
+            try? data.write(to: Self.url, options: .atomic)
         }
     }
 
