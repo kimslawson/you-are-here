@@ -36,7 +36,6 @@ struct ShareSnapshotView: View {
 
     var body: some View {
         let art = BackgroundArt(rawValue: state.backgroundID)
-        let isPortrait = size.height >= size.width
         ZStack {
             Theme.background
             Canvas { ctx, sz in
@@ -87,9 +86,9 @@ struct ShareSnapshotView: View {
                 }
             }
             WayfindingView(state: state,
-                           townSize: min(max(size.width * 0.16, 44), 120),
+                           townSize: ContentView.townSize(for: size),
                            alignment: .leading,
-                           speedSignScale: isPortrait ? 2 : 1,
+                           speedSignScale: ContentView.speedSignScale(for: size),
                            displayDate: displayDate,
                            edgeAligned: art == .route,
                            orient: art == .orient,

@@ -59,7 +59,6 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let isPortrait = geo.size.height >= geo.size.width
             // Route/Orient clear the center (map / compass rose); the readout
             // lines hug the edges.
             let routeLayout = BackgroundArt(rawValue: backgroundArt) == .route
@@ -96,8 +95,7 @@ struct ContentView: View {
                     WayfindingView(state: scrub.state,
                                    townSize: townSize(for: geo.size),
                                    alignment: .leading,
-                                   // Portrait is cramped; double the speed sign.
-                                   speedSignScale: isPortrait ? 2 : 1,
+                                   speedSignScale: Self.speedSignScale(for: geo.size),
                                    displayDate: scrub.displayDate,
                                    edgeAligned: routeLayout,
                                    orient: orientLayout,
@@ -195,7 +193,18 @@ struct ContentView: View {
                                 showDestinationPrompt = true
                             }
                             bezelControl("Settings", icon: "gearshape") { showModeMenu = false; showSettings = true }
-                            bezelControl("Share", icon: "square.and.arrow.up") { showModeMenu = false; showShareOptions = true }
+                            bezelControl("Share", icon: "square.and.arrow.up") {
+                                showModeMenu = false
+                                showShareOptions = true
+                                // Hold the bezel while the dialog is up: on
+                                // iPad it's a popover anchored to this button,
+                                // and fading the bezel would take it away.
+                                chromeHideTask?.cancel()
+                            }
+                            .confirmationDialog("Share", isPresented: $showShareOptions, titleVisibility: .visible) {
+                                Button("Current view as image") { shareImage(size: geo.size) }
+                                Button("Route data (JSON)") { shareJSON() }
+                            }
                             bezelControl("Routes", icon: "list.bullet") {
                                 showModeMenu = false
                                 // Save the in-progress drive first, so it
@@ -224,10 +233,6 @@ struct ContentView: View {
             }
             .gesture(scrubDrag(width: geo.size.width))
             .simultaneousGesture(routePinch())
-            .confirmationDialog("Share", isPresented: $showShareOptions, titleVisibility: .visible) {
-                Button("Current view as image") { shareImage(size: geo.size) }
-                Button("Route data (JSON)") { shareJSON() }
-            }
         }
         .onAppear {
             // Keep awake on the dash while live; allow sleep when parked.
@@ -246,6 +251,9 @@ struct ContentView: View {
             // thumbnails while the session's data is still warm.
             UIApplication.shared.isIdleTimerDisabled = running && !engine.isPaused
             if !running { snapshotSwatches() }
+        }
+        .onChange(of: showShareOptions) { showing in
+            if !showing { revealChrome() }   // re-arm the fade held above
         }
         .onChange(of: pictureInPicture) { enabled in
             pip.setEnabled(enabled)
@@ -384,8 +392,22 @@ struct ContentView: View {
     }
 
     private func townSize(for size: CGSize) -> CGFloat {
-        // Scale the headline to the screen; clamp for sanity.
-        min(max(size.width * 0.16, 44), 120)
+        Self.townSize(for: size)
+    }
+
+    /// Scale the headline to the window; clamp for sanity. The 120pt cap suits
+    /// a phone (landscape hits it); a window that's big in BOTH directions —
+    /// an iPad — lets it grow with its short side instead.
+    static func townSize(for size: CGSize) -> CGFloat {
+        let cap = max(120, min(size.width, size.height) * 0.2)
+        return min(max(size.width * 0.16, 44), cap)
+    }
+
+    /// A narrow window (phone portrait, iPad Split View / Slide Over) is
+    /// cramped: double the speed sign. A wide one — including an upright
+    /// iPad — has the room to leave it at 1×.
+    static func speedSignScale(for size: CGSize) -> CGFloat {
+        size.width < 600 ? 2 : 1
     }
 
     /// One bezel control: icon over a small text title. SF Symbols vary in
